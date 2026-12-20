@@ -11,6 +11,7 @@
 | EWC | `EWC` | Elastic Weight Consolidation，弹性权重巩固 |
 | LWF | `LWF` | Learning without Forgetting，知识蒸馏 |
 | **INFO** | `INFO` | **本仓库主线方法**：语言-图像对齐 + 任务提示库（prompt bank） |
+| Info-VLA | `INFO_VLA` | Replay-Anchored Contrastive Learning + Conditional Mutual Information（论文版本） |
 
 方法注册表位于 `src/openpi/agents/config.py`，实现在 `src/openpi/agents/`。
 
@@ -118,6 +119,60 @@ uv run torchrun --standalone --nnodes=1 --nproc_per_node=4 \
 | `port` | 训练端口 |
 
 检查点保存路径规则：`checkpoints/<配置名>/<exp_name>/[delta_t值/]<用户>/<data_name>_task<序号>/`。训练日志默认写入 wandb（`--wandb-enabled false` 可关闭），同时在 `src/openpi/agents/logs/` 下有按方法命名的文本日志。
+
+### Info-VLA (paper implementation)
+
+Use `INFO_VLA` for the RAC and CMI objectives in the paper. With the `pi05_libero`
+configuration, the default settings use 3,000 base-task steps, 600 steps per incremental
+task, and loss weights of 0.1 for both RAC and CMI. Set the dataset prefix and pretrained
+PyTorch checkpoint path to match your environment.
+
+```bash
+uv run torchrun --standalone --nnodes=1 --nproc_per_node=2 \
+    scripts/train_pytorch_continual.py pi05_libero \
+    --exp-name INFO_VLA --total-task-num 6 --data-name libero1010er \
+    --batch-size 64 --pytorch-weight-path /path/to/pi05_base
+```
+
+The agent saves one randomly selected demonstration per instruction under each task's
+checkpoint directory in `replay/`. Each demonstration uses the normalization statistics
+of the task it came from. The previous policy is loaded as a frozen teacher.
+Existing datasets containing replay demonstrations are supported by identifying the
+new instructions using the earlier replay manifests. Keep the `replay/` directories
+when transferring checkpoints for continued training.
+
+To reuse the task-specific q01/q99 statistics from an ER or DMPEL run, pass its plan with
+`--info-vla-norm-plan /path/to/plan.json`. The loader reads
+`normalization/task_XX/norm_stats.json` next to the plan and maps its task order to the
+training stages. For the order `5, 8, 7, 0, 1`, the separately prepared stage data sets
+`task0` through `task4` must contain those LIBERO tasks in that order. The option uses
+the plan's normalization files and leaves data loading to the stage data sets.
+
+This implementation uses LoRA with rank and alpha both set to 32 for the Q, K, V, and
+output attention projections and the feed-forward layers in SigLIP and Gemma. It trains
+the full action expert, action projections, and timestep MLP. The SigLIP-to-Gemma projector
+is frozen. The LoRA rank flag also sets alpha. Checkpoints from the earlier Gemma Q/V-only
+configuration can still be served. To resume training an earlier default checkpoint,
+pass `--info-vla-legacy-qv --info-vla-lora-rank 8`.
+
+The CMI hidden and marginal projection layers are 256-dimensional, and the RAC temperature
+is 0.07. The default replay proportion
+is based on the relative number of replay and current frames, with at least one sample
+of each in every incremental local batch. The CLI exposes `--info-vla-lora-rank`,
+`--info-vla-temperature`, `--info-vla-replay-fraction`, `--info-vla-norm-plan`, `--info-vla-lambda-rac`,
+`--info-vla-lambda-cmi`, `--info-vla-base-steps`, and `--info-vla-task-steps`.
+
+To serve the latest checkpoint from an individual Info-VLA task directory:
+
+```bash
+uv run scripts/serve_policy.py --name pi05_libero --exp-name INFO_VLA \
+    --total-task-num 6 --port 702 policy:checkpoint \
+    --policy.config=pi05_libero \
+    --policy.dir=checkpoints/pi05_libero/INFO_VLA/libero/libero1010er_task5
+```
+
+For per-task evaluation, pass `--norm-stats-dir /path/to/normalization/task_XX` before
+`policy:checkpoint`, using the LIBERO ID of the task being evaluated.
 
 ## 评测
 

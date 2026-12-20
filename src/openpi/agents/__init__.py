@@ -3,6 +3,7 @@ from openpi.agents.config import agent
 from openpi.agents.er import ERAgent
 from openpi.agents.ewc import EWCAgent
 from openpi.agents.info import InfoAgent
+from openpi.agents.info_vla import InfoVLAAgent
 from openpi.agents.lwf import LwfAgent
 
 __all__ = [
@@ -10,6 +11,7 @@ __all__ = [
     "ERAgent",
     "EWCAgent",
     "InfoAgent",
+    "InfoVLAAgent",
     "LwfAgent",
     "agent",
 ]

@@ -536,6 +536,18 @@ class TrainConfig:
     exp_name: str = tyro.MISSING
     delta_t: float = 0.0
     delta_y: float = 0.0
+    # Info-VLA (Eq. 7) regularization and replay configuration.
+    info_vla_lambda_rac: float = 0.1
+    info_vla_lambda_cmi: float = 0.1
+    info_vla_temperature: float = 0.07
+    info_vla_replay_fraction: float | None = None
+    # Optional LIBERO plan containing the task order and paths to the existing q01/q99 stats.
+    info_vla_norm_plan: str | None = None
+    info_vla_lora_rank: int = 32
+    # Use the earlier Gemma Q/V-only layout when resuming a checkpoint that used it.
+    info_vla_legacy_qv: bool = False
+    info_vla_base_steps: int = 3000
+    info_vla_task_steps: int = 600
     # Defines the model config. Some attributes (action_dim, action_horizon, and max_token_len) are shared by all models
     # -- see BaseModelConfig. Specific model implementations (e.g., Pi0Config) inherit from BaseModelConfig and may
     # define additional attributes.

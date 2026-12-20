@@ -330,6 +330,7 @@ class BaseAgent:
             object.__setattr__(model_cfg, "dtype", config.pytorch_training_precision)
 
         model = openpi.models_pytorch.pi0_pytorch.PI0Pytorch(model_cfg).to(device)
+        self.configure_model(model, config)
 
         if hasattr(model, "gradient_checkpointing_enable"):
             enable_gradient_checkpointing = True
@@ -363,6 +364,10 @@ class BaseAgent:
             logging.info("Loaded PyTorch weights from %s", config.pytorch_weight_path)
 
         return model, (use_ddp, local_rank, device, is_main, model_cfg, enable_gradient_checkpointing)
+
+    def configure_model(self, model, config):
+        """Configure agent-specific trainable parameters before DDP wraps the policy."""
+        del model, config
 
     def build_data_loader(self, config, repo_id, shuffle=True, framework="pytorch"):
         return _data.create_data_loader(config, framework=framework, shuffle=shuffle, repo_id=repo_id)

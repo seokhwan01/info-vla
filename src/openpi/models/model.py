@@ -243,6 +243,9 @@ class BaseModelConfig(abc.ABC):
     def load_pytorch(self, train_config, weight_path: str):
         logger.info(f"train_config: {train_config}")
         model = pi0_pytorch.PI0Pytorch(config=train_config.model)
+        from openpi.models_pytorch.info_vla_lora import restore_lora_architecture
+
+        restore_lora_architecture(model, weight_path)
         safetensors.torch.load_model(model, weight_path,strict=False)
         return model
 

@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
+import hashlib
 import re
 from typing import Protocol, TypeAlias, TypeVar, runtime_checkable
 
@@ -299,6 +300,7 @@ class AbsoluteActions(DataTransformFn):
 class TokenizePrompt(DataTransformFn):
     tokenizer: _tokenizer.PaligemmaTokenizer
     discrete_state_input: bool = False
+    include_instruction: bool = False
 
     def __call__(self, data: DataDict) -> DataDict:
         if (prompt := data.pop("prompt", None)) is None:
@@ -314,7 +316,17 @@ class TokenizePrompt(DataTransformFn):
             prompt = prompt.item()
 
         tokens, token_masks = self.tokenizer.tokenize(prompt, state)
-        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
+        result = {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
+        if self.include_instruction:
+            instruction = prompt.strip().replace("_", " ").replace("\n", " ")
+            instruction_tokens, instruction_mask = self.tokenizer.tokenize(instruction)
+            instruction_id = int.from_bytes(hashlib.blake2b(instruction.encode(), digest_size=8).digest(), "little", signed=True)
+            result.update(
+                instruction_tokens=instruction_tokens,
+                instruction_mask=instruction_mask,
+                instruction_id=np.int64(instruction_id),
+            )
+        return result
 
 
 @dataclasses.dataclass(frozen=True)
