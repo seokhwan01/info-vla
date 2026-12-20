@@ -566,6 +566,11 @@ class BaseAgent:
                         }
                     )
 
+        # Rank zero publishes the final checkpoint. All ranks must see it before
+        # starting the next continual-learning stage.
+        if use_ddp:
+            dist.barrier()
+
         if self.checkpoint_final_dir is None and self._has_checkpoints(self.checkpoint_dir):
             latest_step = self.get_latest_checkpoint_step(self.checkpoint_dir)
             if latest_step is not None:
