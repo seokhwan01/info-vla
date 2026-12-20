@@ -147,6 +147,8 @@ To reuse the task-specific q01/q99 statistics from an ER or DMPEL run, pass its 
 training stages. For the order `5, 8, 7, 0, 1`, the separately prepared stage data sets
 `task0` through `task4` must contain those LIBERO tasks in that order. The option uses
 the plan's normalization files and leaves data loading to the stage data sets.
+Add `--info-vla-use-plan-data` to read the existing LIBERO dataset and each stage's
+frame indices from the same plan without creating separate stage data sets.
 
 This implementation uses LoRA with rank and alpha both set to 32 for the Q, K, V, and
 output attention projections and the feed-forward layers in SigLIP and Gemma. It trains

@@ -543,6 +543,8 @@ class TrainConfig:
     info_vla_replay_fraction: float | None = None
     # Optional LIBERO plan containing the task order and paths to the existing q01/q99 stats.
     info_vla_norm_plan: str | None = None
+    # Read the plan's source dataset and frame indices directly, without copying stage datasets.
+    info_vla_use_plan_data: bool = False
     info_vla_lora_rank: int = 32
     # Use the earlier Gemma Q/V-only layout when resuming a checkpoint that used it.
     info_vla_legacy_qv: bool = False

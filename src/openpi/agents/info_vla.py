@@ -52,6 +52,7 @@ class InfoVLAAgent(BaseAgent):
         del shuffle
         if framework != "pytorch":
             raise ValueError("Info-VLA is implemented for the PyTorch policy")
+        self.teacher = None
         use_ddp, *_ = self.stat
         rank = dist.get_rank() if use_ddp else 0
         previous_dirs = [

@@ -108,6 +108,28 @@ def _load_plan_norm_stats(plan_path: Path, num_stages: int):
     return stats
 
 
+def _load_plan_stage(plan_path: Path, stage: int):
+    plan = json.loads(plan_path.read_text())
+    task = plan["tasks"][stage]
+    indices_path = plan_path.parent / task["indices"]
+    if hashlib.sha256(indices_path.read_bytes()).hexdigest() != task["indices_sha256"]:
+        raise ValueError(f"Frame indices changed after the plan was created: {indices_path}")
+    indices = np.load(indices_path, allow_pickle=False)
+    if indices.ndim != 1 or not np.issubdtype(indices.dtype, np.integer) or not len(indices):
+        raise ValueError(f"Expected a nonempty array of integer frame indices in {indices_path}")
+    if indices.min() < 0 or len(np.unique(indices)) != len(indices) or len(indices) != task["num_frames"]:
+        raise ValueError(f"Invalid frame indices in {indices_path}")
+    return plan["repo_id"], Path(plan["data_root"]), indices.tolist()
+
+
+def _select_plan_episodes(episodes, current_indices):
+    selected = set(current_indices)
+    complete = [episode for episode in episodes if selected.issuperset(episode[2])]
+    if set(index for _, _, frames in complete for index in frames) != selected:
+        raise ValueError("Info-VLA plan indices must select complete trajectories")
+    return complete
+
+
 class MixedSampler(Sampler):
     """Sample current frames and uniformly sampled replay frames in every local batch."""
 
@@ -219,13 +241,31 @@ def create_info_vla_loader(config, repo_id, checkpoint_dir, previous_dirs, rank,
         replay = data_loader.transform_dataset(ReplayDataset(paths), replay_config)
         replay_datasets.append(TaggedDataset(replay, is_replay=True))
 
-    metadata = lerobot_dataset.LeRobotDatasetMetadata(repo_id)
-    raw_dataset = data_loader.create_torch_dataset(data_config, config.model.action_horizon, config.model, repo_id)
+    source_repo = repo_id
+    root = None
+    plan_indices = None
+    if config.info_vla_use_plan_data:
+        if config.info_vla_norm_plan is None:
+            raise ValueError("--info-vla-use-plan-data requires --info-vla-norm-plan")
+        source_repo, root, plan_indices = _load_plan_stage(
+            Path(config.info_vla_norm_plan), len(previous_dirs)
+        )
+
+    dataset_kwargs = {"root": root} if root is not None else {}
+    metadata = lerobot_dataset.LeRobotDatasetMetadata(source_repo, **dataset_kwargs)
+    raw_dataset = data_loader.create_torch_dataset(
+        data_config, config.model.action_horizon, config.model, source_repo, **dataset_kwargs
+    )
     episodes = list(_episode_ranges(metadata))
     # The repository also supports datasets already containing historical demonstrations.
     # Use their new-instruction episodes as the current dataset and the saved replay memory as history.
-    new_episodes = [episode for episode in episodes if episode[1] - seen_instructions]
-    current_episodes = new_episodes or episodes
+    if plan_indices is not None:
+        current_episodes = _select_plan_episodes(episodes, plan_indices)
+        current_indices = plan_indices
+    else:
+        new_episodes = [episode for episode in episodes if episode[1] - seen_instructions]
+        current_episodes = new_episodes or episodes
+        current_indices = [index for _, _, frames in current_episodes for index in frames]
     if rank == 0 and not (checkpoint_dir / "replay").exists():
         _save_replay(
             checkpoint_dir / "replay", raw_dataset, current_episodes, config.seed + len(previous_dirs),
@@ -233,11 +273,12 @@ def create_info_vla_loader(config, repo_id, checkpoint_dir, previous_dirs, rank,
         )
         # Do not reuse a LeRobot video decoder opened in the main process inside workers.
         del raw_dataset
-        raw_dataset = data_loader.create_torch_dataset(data_config, config.model.action_horizon, config.model, repo_id)
+        raw_dataset = data_loader.create_torch_dataset(
+            data_config, config.model.action_horizon, config.model, source_repo, **dataset_kwargs
+        )
     if world_size > 1:
         torch.distributed.barrier()
 
-    current_indices = [index for _, _, frames in current_episodes for index in frames]
     current = data_loader.transform_dataset(Subset(raw_dataset, current_indices), data_config)
     replay_size = sum(len(dataset) for dataset in replay_datasets)
     combined = ConcatDataset([TaggedDataset(current, is_replay=False), *replay_datasets])

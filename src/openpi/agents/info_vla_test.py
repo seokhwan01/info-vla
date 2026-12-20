@@ -184,8 +184,8 @@ def test_agent_step_uses_paired_teacher_inputs_and_backpropagates():
     assert all(parameter.grad is None for parameter in agent.teacher.parameters())
 
 
-@pytest.mark.parametrize("use_norm_plan", [False, True])
-def test_loader_preserves_source_normalization_and_conditions_on_instruction(tmp_path, monkeypatch, use_norm_plan):
+@pytest.mark.parametrize("use_norm_plan,use_plan_data", [(False, False), (True, False), (True, True)])
+def test_loader_preserves_source_normalization_and_conditions_on_instruction(tmp_path, monkeypatch, use_norm_plan, use_plan_data):
     class Tokenizer:
         def tokenize(self, prompt, state=None):
             # Simulate the extra state tokens in a pi0.5 policy prompt.
@@ -206,8 +206,11 @@ def test_loader_preserves_source_normalization_and_conditions_on_instruction(tmp
         "task0": {0: {"length": 2, "tasks": ["a"]}},
         "task1": {0: {"length": 1, "tasks": ["a"]}, 1: {"length": 2, "tasks": ["b"]}},
     }
-    monkeypatch.setattr(info_vla_data.lerobot_dataset, "LeRobotDatasetMetadata", lambda repo: SimpleNamespace(episodes=episodes[repo]))
-    monkeypatch.setattr(info_vla_data.data_loader, "create_torch_dataset", lambda *args: data[args[-1]])
+    if use_plan_data:
+        data["source"] = [frame("a", 1), frame("a", 2), frame("b", 4), frame("b", 5)]
+        episodes["source"] = {0: {"length": 2, "tasks": ["a"]}, 1: {"length": 2, "tasks": ["b"]}}
+    monkeypatch.setattr(info_vla_data.lerobot_dataset, "LeRobotDatasetMetadata", lambda repo, **kwargs: SimpleNamespace(episodes=episodes[repo]))
+    monkeypatch.setattr(info_vla_data.data_loader, "create_torch_dataset", lambda *args, **kwargs: data[args[-1]])
     def quantile_stats(low, high):
         return normalize.NormStats(mean=np.zeros(1), std=np.ones(1), q01=np.array([low]), q99=np.array([high]))
 
@@ -227,18 +230,22 @@ def test_loader_preserves_source_normalization_and_conditions_on_instruction(tmp
     plan_path = None
     if use_norm_plan:
         tasks = []
-        for task_id, stats in zip([5, 8], task_stats.values(), strict=True):
+        for stage, (task_id, stats) in enumerate(zip([5, 8], task_stats.values(), strict=True)):
             stats_dir = tmp_path / "normalization" / f"task_{task_id:02d}"
             normalize.save(stats_dir, stats)
             digest = hashlib.sha256((stats_dir / "norm_stats.json").read_bytes()).hexdigest()
-            tasks.append({"suite_task_id": task_id, "norm_stats_sha256": digest})
+            indices = tmp_path / f"task_{task_id:02d}.npy"
+            np.save(indices, np.arange(2 * stage, 2 * stage + 2))
+            tasks.append({"suite_task_id": task_id, "norm_stats_sha256": digest,
+                          "indices": indices.name, "indices_sha256": hashlib.sha256(indices.read_bytes()).hexdigest(), "num_frames": 2})
         plan_path = tmp_path / "plan.json"
-        plan_path.write_text(json.dumps({"normalization": "per_task_quantile", "tasks": tasks}))
+        plan_path.write_text(json.dumps({"normalization": "per_task_quantile", "tasks": tasks,
+                                        "repo_id": "source", "data_root": str(tmp_path)}))
 
     config = SimpleNamespace(
         data=SimpleNamespace(create=create_config), model=SimpleNamespace(action_horizon=1),
         assets_dirs=tmp_path, seed=42, batch_size=2, num_workers=0, info_vla_replay_fraction=0.5,
-        info_vla_norm_plan=plan_path,
+        info_vla_norm_plan=plan_path, info_vla_use_plan_data=use_plan_data,
     )
     first = tmp_path / "task0"
     second = tmp_path / "task1"
